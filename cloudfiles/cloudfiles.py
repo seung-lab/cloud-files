@@ -38,7 +38,7 @@ from .lib import (
 )
 from .monitoring import TransmissionMonitor, IOEnum
 from .paths import ALIASES, find_common_buckets
-from .secrets import CLOUD_FILES_DIR, CLOUD_FILES_LOCK_DIR
+from .secrets import CLOUD_FILES_DIR, CLOUD_FILES_LOCK_DIR, have_matching_credentials
 from .threaded_queue import ThreadedQueue
 from .typing import (
   CompressType, GetPathType, PutScalarType,
@@ -1374,6 +1374,7 @@ class CloudFiles:
           )
         )
         and reencode is None
+        and have_matching_credentials(cf_src._path, self._path)
       ):
         return self.__transfer_cloud_internal(
           cf_src, self, paths, 

@@ -22,6 +22,23 @@ CLOUD_FILES_LOCK_DIR = os.environ.get("CLOUD_FILES_LOCK_DIR", None)
 CredentialType = Dict[str,Union[str,int]]
 CredentialCacheType = Dict[str,CredentialType]
 
+def have_matching_credentials(path1, path2) -> bool:
+  if path1.protocol != path2.protocol:
+    return False
+
+  if path1.protocol == 'gs':
+    project1 = google_credentials(path1.bucket)[0]
+    project2 = google_credentials(path2.bucket)[0]
+    return project1 == project2
+  elif path1.protocol == "s3":
+    service1 = path1.alias or 's3'
+    service2 = path2.alias or 's3'
+    cred1 = aws_credentials(path1.bucket, service1)
+    cred2 = aws_credentials(path2.bucket, service2)
+    return cred1 == cred2
+
+  return True
+
 def secretpath(filepath):
   preferred = os.path.join(CLOUD_VOLUME_SECRETS_DIR, filepath)
   
