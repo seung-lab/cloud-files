@@ -260,6 +260,10 @@ class CloudFiles:
   num_threads: number of threads to launch for remote server 
     IO. No effect on local file fetching (always single threaded
     for maximum performance).
+    
+    Defaults to 20, but the default can be configured with 
+    the environment variable CLOUDFILES_NUM_THREADS.
+
   use_https: use the public https API for GCS and S3 instead of
     boto or google-storage-python
   endpoint: for S3 emulators, you can provide a different endpoint
@@ -281,7 +285,7 @@ class CloudFiles:
     progress:bool = False, 
     green:Optional[bool] = None, 
     secrets:SecretsType = None,
-    num_threads:int = 20,
+    num_threads:Optional[int] = None,
     use_https:bool = False, 
     endpoint:Optional[str] = None, 
     parallel:ParallelType = 1,
@@ -296,6 +300,9 @@ class CloudFiles:
 
     cloudpath = paths.normalize(cloudpath)
     
+    if num_threads is None:
+      num_threads = int(os.environ.get("CLOUDFILES_NUM_THREADS", 20))
+
     self.cloudpath = cloudpath
     self.progress = progress
     self.secrets = secrets
