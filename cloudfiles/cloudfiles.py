@@ -148,7 +148,10 @@ def parallel_execute(
   results = []
   tms = []
   try: 
-    with pathos.pools.ProcessPool(parallel) as executor:
+    with pathos.pools.ProcessPool(
+      nodes=parallel,
+      context=mp.get_context('spawn'),
+    ) as executor:
       for res in executor.imap(fn, sip(inputs, block_size)):
         update = res
         if isinstance(res, tuple):
