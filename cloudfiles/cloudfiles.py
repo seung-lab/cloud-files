@@ -9,6 +9,7 @@ from typing import (
 from queue import Queue
 from collections import defaultdict
 from functools import partial, wraps, reduce
+import atexit
 import inspect
 import io
 import math
@@ -112,6 +113,9 @@ def parallelize(desc=None, returns_list=False):
     return inner_decor
   return decor
 
+# Pool sizes whose spawn pool is shut down cleanly at interpreter exit.
+_SPAWN_POOLS_AT_EXIT = set()
+
 def parallel_execute(
     fn, inputs, parallel, 
     total, progress, desc,
@@ -152,6 +156,12 @@ def parallel_execute(
       nodes=parallel,
       context=mp.get_context('spawn'),
     ) as executor:
+      # pathos keeps the pool alive for reuse. Close and join it once at
+      # exit, so spawned workers stop cleanly instead of being terminated
+      # (which leaves "leaked semaphore" warnings).
+      if parallel not in _SPAWN_POOLS_AT_EXIT:
+        _SPAWN_POOLS_AT_EXIT.add(parallel)
+        atexit.register(executor.clear)
       for res in executor.imap(fn, sip(inputs, block_size)):
         update = res
         if isinstance(res, tuple):

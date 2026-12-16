@@ -1476,3 +1476,21 @@ class TestTransmissionMonitor:
 
     time.monotonic = real_monotonic
 
+def test_parallel_get():
+  from cloudfiles import CloudFiles
+  url = compute_url("file", "parallel_get")
+
+  cf = CloudFiles(url)
+  names = [ f"file{i}" for i in range(40) ]
+  cf.puts(( (name, name.encode("utf8")) for name in names ), compress=None)
+
+  def contents(results):
+    return { res["path"]: res["content"] for res in results }
+
+  expected = { name: name.encode("utf8") for name in names }
+  assert contents(cf.get(names)) == expected
+  # parallel > 1 runs the same request through the process pool
+  assert contents(cf.get(names, parallel=2)) == expected
+
+  rmtree(url)
+
