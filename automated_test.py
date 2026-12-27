@@ -440,6 +440,64 @@ def test_list(s3, protocol):
     rmtree("/tmp/cloudfiles/list")
 
 @pytest.mark.parametrize("protocol", ('mem', 'file', 's3'))
+def test_list_size(s3, protocol):
+  from cloudfiles import CloudFiles
+  url = compute_url(protocol, "list_size")
+
+  cf = CloudFiles(url, num_threads=5)
+  content = b'some_string' * 100
+  cf.put('info1', content, compress=None)
+  cf.put('build/info2', content, compress=None)
+  cf.put('build/info3', content, compress='gzip')
+
+  # sizes are as stored, i.e. after compression
+  sizes = cf.size(['info1', 'build/info2', 'build/info3'])
+  assert sizes['info1'] == len(content)
+  assert sizes['build/info3'] < len(content)
+
+  assert dict(cf.list(size=True)) == sizes
+  assert dict(cf.list(prefix='info', size=True)) == { 'info1': len(content) }
+  assert dict(cf.list(prefix='build/', flat=True, size=True)) == {
+    'build/info2': sizes['build/info2'],
+    'build/info3': sizes['build/info3'],
+  }
+
+  cf.delete(['info1', 'build/info2', 'build/info3'])
+
+  if protocol == 'file':
+    rmtree("/tmp/cloudfiles/list_size")
+
+def test_list_size_flat_directory():
+  from cloudfiles import CloudFiles
+  cf = CloudFiles(compute_url("file", "list_size_flat"))
+  cf.put('info1', b'12345', compress=None)
+  cf.put('build/info2', b'12345', compress=None)
+
+  assert dict(cf.list(flat=True, size=True)) == { 'info1': 5, f'build{os.path.sep}': 0 }
+  rmtree("/tmp/cloudfiles/list_size_flat")
+
+def test_cli_ls_sqlite(tmp_path):
+  import sqlite3
+  from click.testing import CliRunner
+  from cloudfiles import CloudFiles
+  from cloudfiles_cli.cloudfiles_cli import main
+
+  url = compute_url("file", "ls_sqlite")
+  cf = CloudFiles(url)
+  cf.put('info1', b'12345', compress=None)
+  cf.put('build/info2', b'1234567', compress=None)
+
+  db = str(tmp_path / "files.db")
+  result = CliRunner().invoke(main, ["ls", "--sqlite", db, url + "/"])
+  assert result.exception is None
+
+  with sqlite3.connect(db) as conn:
+    rows = conn.execute("SELECT path, size FROM files").fetchall()
+  assert sorted( size for path, size in rows ) == [ 5, 7 ]
+
+  rmtree("/tmp/cloudfiles/ls_sqlite")
+
+@pytest.mark.parametrize("protocol", ('mem', 'file', 's3'))
 def test_exists(s3, protocol):
   from cloudfiles import CloudFiles, exceptions
   url = compute_url(protocol, "exists")
