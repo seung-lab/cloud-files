@@ -412,17 +412,22 @@ class FileInterface(StorageInterface):
       else:
         return fname
 
-    filenames = list(map(stripext, filenames))
-    filenames.sort()
+    def getsize(fname):
+      if fname[-1] == os.path.sep: # directory (flat=True)
+        return 0
+      return os.path.getsize(os.path.join(layer_path, fname))
+
+    # keep the name on disk, as it's needed to find the file size
+    filenames = sorted(( (stripext(fname), fname) for fname in filenames ))
 
     if not size and not return_resume_token:
-      return iter(filenames)
+      return ( filename for filename, _ in filenames )
     elif size and return_resume_token:
-      return ( (filename, os.path.getsize(filename), None) for filename in filenames )
+      return ( (filename, getsize(fname), None) for filename, fname in filenames )
     elif size and not return_resume_token:
-      return ( (filename, os.path.getsize(filename)) for filename in filenames )
+      return ( (filename, getsize(fname)) for filename, fname in filenames )
     elif not size and return_resume_token:
-      return ( (filename, None) for filename in filenames )
+      return ( (filename, None) for filename, _ in filenames )
 
 class MemoryInterface(StorageInterface):
   def __init__(self, path, secrets=None, request_payer=None, **kwargs):
