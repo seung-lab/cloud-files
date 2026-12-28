@@ -1062,6 +1062,9 @@ class HttpInterface(StorageInterface):
     key = self.get_path_to_file(src)
 
     headers = self.head(src)
+    if headers is None:
+      return (False, 0)
+
     content_encoding = headers.get('Content-Encoding', None)
 
     try:
@@ -1081,19 +1084,27 @@ class HttpInterface(StorageInterface):
 
     streamed_bytes = 0
 
-    range_headers = { "Range": f"bytes={downloaded_size}-" }
+    range_headers = self.default_headers()
+    if downloaded_size > 0:
+      range_headers["Range"] = f"bytes={downloaded_size}-"
+
     with self.session.get(key, headers=range_headers, stream=True) as resp:
       if resp.status_code not in [200, 206]:
         resp.raise_for_status()
         return (False, 0)
 
-      with open(partname, 'ab') as f:
-        for chunk in resp.iter_content(chunk_size=int(10e6)):
+      # Only append if the server is sending the remainder of a 
+      # partial download. Otherwise, the response is the whole file.
+      mode = 'ab' if resp.status_code == 206 else 'wb'
+
+      with open(partname, mode) as f:
+        # keep the bytes as stored: iter_content would decompress them
+        for chunk in resp.raw.stream(int(10e6), decode_content=False):
           f.write(chunk)
           streamed_bytes += len(chunk)
 
     if resumable:
-      os.rename(partname, fulldest)
+      os.replace(partname, fulldest)
 
     return (True, streamed_bytes)
 
