@@ -816,6 +816,144 @@ def test_transfer_semantics(s3, compression, src_protocol, dest_protocol, allow_
   cfm.delete(list(cfm))
   cff.delete(list(cff))
 
+@pytest.fixture(scope='function')
+def http_server(monkeypatch):
+  """
+  Serves server.files = { path: (content, content encoding) }. 
+
+  The next server.drops downloads lose their connection after
+  server.drop_after bytes. server.requests logs GET headers.
+  """
+  import threading
+  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+  monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+  monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+  class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+      pass
+
+    def reply(self, is_get):
+      if self.path not in self.server.files:
+        self.send_error(404)
+        return
+
+      content, encoding = self.server.files[self.path]
+      size = len(content)
+      status = 200
+
+      match = re.match(r'bytes=(\d+)-$', self.headers.get("Range", ""))
+      if match and self.server.supports_range:
+        content = content[int(match.group(1)):]
+        status = 206
+
+      self.send_response(status)
+      self.send_header("Content-Length", str(len(content)))
+      if status == 206:
+        self.send_header("Content-Range", f"bytes {size - len(content)}-{size - 1}/{size}")
+      if encoding:
+        self.send_header("Content-Encoding", encoding)
+      self.end_headers()
+
+      if not is_get:
+        return
+
+      self.server.requests.append(dict(self.headers))
+      if self.server.drops > 0:
+        self.server.drops -= 1
+        content = content[:self.server.drop_after]
+        self.close_connection = True
+      self.wfile.write(content)
+
+    def do_HEAD(self):
+      self.reply(is_get=False)
+
+    def do_GET(self):
+      self.reply(is_get=True)
+
+  server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+  server.files = {}
+  server.requests = []
+  server.supports_range = True
+  server.drops = 0
+  server.drop_after = 0
+  server.url = f"http://127.0.0.1:{server.server_port}/data"
+
+  thread = threading.Thread(target=server.serve_forever, daemon=True)
+  thread.start()
+  yield server
+  server.shutdown()
+  server.server_close()
+
+@pytest.mark.parametrize('resumable', [False, True])
+def test_http_to_file_overwrites(http_server, tmp_path, resumable):
+  from cloudfiles import CloudFiles
+
+  cf = CloudFiles(http_server.url)
+  for content in [ b"first version", b"second" ]:
+    http_server.files["/data/a"] = (content, None)
+    cf.transfer_to(f"file://{tmp_path}", paths=["a"], resumable=resumable)
+    assert (tmp_path / "a").read_bytes() == content
+
+  assert os.listdir(tmp_path) == ["a"]
+
+@pytest.mark.parametrize('supports_range', [False, True])
+@pytest.mark.parametrize('resumable', [False, True])
+def test_http_to_file_dropped_connection(
+  http_server, tmp_path, resumable, supports_range
+):
+  from cloudfiles import CloudFiles
+
+  # larger than the 10 MB chunks that are written to disk
+  content = os.urandom(12_000_000)
+  http_server.files["/data/a"] = (content, None)
+  http_server.supports_range = supports_range
+  http_server.drops = 1
+  http_server.drop_after = 11_000_000
+
+  cf = CloudFiles(http_server.url)
+  cf.transfer_to(f"file://{tmp_path}", paths=["a"], resumable=resumable)
+
+  assert len(http_server.requests) == 2
+  assert ("Range" in http_server.requests[1]) == resumable
+  assert (tmp_path / "a").read_bytes() == content
+
+def test_http_to_file_keeps_compression(http_server, tmp_path):
+  from cloudfiles import CloudFiles, compression
+
+  content = b"some_string" * 100
+  stored = compression.compress(content, method="gzip")
+  http_server.files["/data/a"] = (stored, "gzip")
+
+  cf = CloudFiles(http_server.url)
+  cf.transfer_to(f"file://{tmp_path}", paths=["a"])
+
+  assert (tmp_path / "a.gz").read_bytes() == stored
+  assert CloudFiles(f"file://{tmp_path}").get("a") == content
+
+def test_http_to_file_missing(http_server, tmp_path):
+  from cloudfiles import CloudFiles
+
+  cf = CloudFiles(http_server.url)
+  with pytest.raises(FileNotFoundError):
+    cf.transfer_to(f"file://{tmp_path}", paths=["dne"])
+
+  cf.transfer_to(f"file://{tmp_path}", paths=["dne"], allow_missing=True)
+  assert os.listdir(tmp_path) == []
+
+def test_http_to_file_sends_default_headers(http_server, tmp_path):
+  from cloudfiles import CloudFiles
+  from cloudfiles.interfaces import HttpInterface
+
+  http_server.files["/data/a"] = (b"content", None)
+  headers = { "Authorization": "Bearer token" }
+
+  with patch.object(HttpInterface, "default_headers", return_value=headers):
+    CloudFiles(http_server.url).transfer_to(f"file://{tmp_path}", paths=["a"])
+
+  assert http_server.requests[0]["Authorization"] == "Bearer token"
+
 def test_slice_notation():
   from cloudfiles import CloudFiles, exceptions
   path = '/tmp/cloudfiles/slice_notation'
